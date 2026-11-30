@@ -1,0 +1,60 @@
+{
+  const targetName = "Thu";
+  const targetTag = "Đã lên đơn"; // Đổi thành tên thẻ phân loại bạn muốn chọn
+  const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+  const fireMouse = (el, types) => {
+    const rect = el.getBoundingClientRect();
+    types.forEach(type => {
+      el.dispatchEvent(new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        view: window,
+        clientX: rect.left + rect.width / 2,
+        clientY: rect.top + rect.height / 2
+      }));
+    });
+  };
+
+  (async () => {
+    const convItems = document.querySelectorAll('.ReactVirtualized__Grid__innerScrollContainer .msg-item');
+    const thuItem = Array.from(convItems).find(item => {
+      const nameEl = item.querySelector('.conv-item-title__name');
+      return nameEl && nameEl.textContent.replace(/\u00a0/g, ' ').trim() === targetName;
+    });
+
+    if (!thuItem) return console.log('Không tìm thấy:', targetName);
+
+    // 1. Hover dòng Thu
+    const hoverTarget = thuItem.querySelector('.conv-item') || thuItem;
+    fireMouse(hoverTarget, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove']);
+    await wait(150);
+
+    // 2. Click dấu ba chấm Thêm
+    const moreBtn = thuItem.querySelector('.conv-action__menu-v2') || thuItem.querySelector('[title="Thêm"]');
+    if (!moreBtn) return console.log('Không tìm thấy nút Thêm');
+    fireMouse(moreBtn, ['mousedown', 'mouseup', 'click']);
+    await wait(250);
+
+    // 3. Hover/click mục Phân loại trong .popover-v3
+    const popover = document.querySelector('.popover-v3');
+    const phanLoaiBtn = popover?.querySelector('[data-translate-inner="STR_LABEL_CLASS_2"]')?.closest('.zmenu-item');
+    if (!phanLoaiBtn) return console.log('Không tìm thấy mục Phân loại');
+    fireMouse(phanLoaiBtn, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove', 'click']);
+    await wait(250);
+
+    // 4. Click chọn thẻ phân loại mong muốn trong submenu
+    const subItems = popover.querySelectorAll('.zmenu-sub .sub-menu .zmenu-item');
+    const tagBtn = Array.from(subItems).find(item => {
+      const text = (item.textContent || '').replace(/\u00a0/g, ' ').trim();
+      return text.includes(targetTag);
+    });
+
+    if (tagBtn) {
+      fireMouse(tagBtn, ['mousedown', 'mouseup', 'click']);
+      console.log(`Đã gắn thẻ "${targetTag}" cho "${targetName}"`);
+    } else {
+      console.log(`Không tìm thấy thẻ "${targetTag}" trong submenu.`);
+    }
+  })();
+}
