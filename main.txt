@@ -1,7 +1,11 @@
 {
   const targetName = "Thu";
-  const targetTag = "Đã lên đơn"; // Đổi thành tên thẻ phân loại bạn muốn chọn
-  const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+  const targetTag = "Đã từng đặt";
+
+  const randomDelay = (minMs, maxMs) => {
+    const ms = Math.floor(Math.random() * (maxMs - minMs + 1)) + minMs;
+    return new Promise(resolve => setTimeout(resolve, ms));
+  };
 
   const fireMouse = (el, types) => {
     const rect = el.getBoundingClientRect();
@@ -23,27 +27,43 @@
       return nameEl && nameEl.textContent.replace(/\u00a0/g, ' ').trim() === targetName;
     });
 
-    if (!thuItem) return console.log('Không tìm thấy:', targetName);
+    if (!thuItem) {
+      console.log('Không tìm thấy hội thoại:', targetName);
+      return;
+    }
 
-    // 1. Hover dòng Thu
+    // Bỏ qua nếu dòng hội thoại đã có sẵn nhãn "Đã từng đặt"
+    const currentLabelTitle = thuItem.querySelector('.conv__label')?.getAttribute('title')?.trim();
+    if (currentLabelTitle === targetTag) {
+      console.log(`"${targetName}" đã có sẵn nhãn "${targetTag}", bỏ qua.`);
+      return;
+    }
+
+    // 1. Hover dòng của Thu để hiện nút Thêm
     const hoverTarget = thuItem.querySelector('.conv-item') || thuItem;
     fireMouse(hoverTarget, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove']);
-    await wait(150);
+    await randomDelay(350, 650);
 
-    // 2. Click dấu ba chấm Thêm
+    // 2. Click nút dấu ba chấm "Thêm"
     const moreBtn = thuItem.querySelector('.conv-action__menu-v2') || thuItem.querySelector('[title="Thêm"]');
-    if (!moreBtn) return console.log('Không tìm thấy nút Thêm');
+    if (!moreBtn) {
+      console.log('Không tìm thấy nút Thêm');
+      return;
+    }
     fireMouse(moreBtn, ['mousedown', 'mouseup', 'click']);
-    await wait(250);
+    await randomDelay(450, 800);
 
-    // 3. Hover/click mục Phân loại trong .popover-v3
+    // 3. Mở submenu "Phân loại" trong .popover-v3
     const popover = document.querySelector('.popover-v3');
     const phanLoaiBtn = popover?.querySelector('[data-translate-inner="STR_LABEL_CLASS_2"]')?.closest('.zmenu-item');
-    if (!phanLoaiBtn) return console.log('Không tìm thấy mục Phân loại');
+    if (!phanLoaiBtn) {
+      console.log('Không tìm thấy mục Phân loại');
+      return;
+    }
     fireMouse(phanLoaiBtn, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove', 'click']);
-    await wait(250);
+    await randomDelay(450, 850);
 
-    // 4. Click chọn thẻ phân loại mong muốn trong submenu
+    // 4. Chọn thẻ "Đã từng đặt" trong submenu
     const subItems = popover.querySelectorAll('.zmenu-sub .sub-menu .zmenu-item');
     const tagBtn = Array.from(subItems).find(item => {
       const text = (item.textContent || '').replace(/\u00a0/g, ' ').trim();
