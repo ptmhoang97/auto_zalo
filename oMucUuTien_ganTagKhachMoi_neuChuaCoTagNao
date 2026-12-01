@@ -12,8 +12,18 @@
     // Giữ nguyên console.log hiện tại nếu không thể tạo iframe ẩn
   }
 
-  const targetTag = "Khách mới";     // Nhãn phân loại cần gán khi chưa có tag
-  const maxItemsToProcess = 200;   // Giới hạn số lượng duyệt mỗi lượt chạy
+  // === CẤU HÌNH TỐC ĐỘ (CHỈNH NHANH TẠI ĐÂY) ===
+  const targetTag = "Khách mới";       // Nhãn phân loại cần gán khi chưa có tag
+  const maxItemsToProcess = 200;     // Giới hạn số lượng duyệt mỗi lượt chạy
+
+  const STEP_MIN = 130;             // Delay tối thiểu giữa các bước hover/click menu (ms)
+  const STEP_MAX = 250;             // Delay tối đa giữa các bước hover/click menu (ms)
+  const ACTION_MIN = 450;           // Nghỉ tối thiểu sau mỗi lần gán tag thành công (ms)
+  const ACTION_MAX = 900;           // Nghỉ tối đa sau mỗi lần gán tag thành công (ms)
+  const SKIP_DELAY = 20;            // Nghỉ ngắn khi bỏ qua item stranger hoặc đã có tag (ms)
+  const SCROLL_DELAY = 260;         // Thời gian chờ sau mỗi lần cuộn (ms)
+  const SCROLL_STEP_RATIO = 0.85;   // Tỷ lệ chiều cao khung cuộn mỗi bước
+  const BATCH_PAUSE_EVERY = 0;      // 0 = không nghỉ dài giữa chừng; đặt số (vd: 20) nếu muốn nghỉ giãn cách
 
   const randomDelay = (minMs, maxMs) => {
     const ms = Math.floor(Math.random() * (maxMs - minMs + 1)) + minMs;
@@ -64,8 +74,8 @@
 
     const clickTarget = uuTienLabel || uuTienTab;
     fireMouse(clickTarget, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove', 'mousedown', 'mouseup', 'click']);
-    console.log('[OK] Đã bấm chuyển sang tab "Ưu tiên", đang chờ tải danh sách...');
-    await randomDelay(800, 1300);
+    console.log('[OK] Đã bấm chuyển sang tab "Ưu tiên"...');
+    await randomDelay(350, 550);
     return true;
   };
 
@@ -104,23 +114,20 @@
     const name = getItemName(item);
 
     if (isStrangerItem(item)) {
-      console.log(`[Bỏ qua] "${name}" là stranger`);
       return false;
     }
 
     if (hasAnyTag(item)) {
-      const currentTitle = item.querySelector('.conv__label')?.getAttribute('title')?.trim() || 'Đã có nhãn';
-      console.log(`[Bỏ qua] "${name}" đã có tag (${currentTitle})`);
       return false;
     }
 
     item.scrollIntoView({ block: 'nearest' });
-    await randomDelay(250, 450);
+    await randomDelay(STEP_MIN, STEP_MAX);
 
     // 1. Hover dòng để hiện nút Thêm
     const hoverTarget = item.querySelector('.conv-item') || item;
     fireMouse(hoverTarget, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove']);
-    await randomDelay(400, 750);
+    await randomDelay(STEP_MIN, STEP_MAX);
 
     // 2. Click dấu ba chấm "Thêm"
     const moreBtn = item.querySelector('.conv-action__menu-v2') || item.querySelector('[title="Thêm"]');
@@ -129,7 +136,7 @@
       return false;
     }
     fireMouse(moreBtn, ['mousedown', 'mouseup', 'click']);
-    await randomDelay(500, 900);
+    await randomDelay(STEP_MIN + 50, STEP_MAX + 90);
 
     // 3. Mở submenu "Phân loại" trong .popover-v3
     const popovers = Array.from(document.querySelectorAll('.popover-v3'));
@@ -143,7 +150,7 @@
       return false;
     }
     fireMouse(phanLoaiBtn, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove', 'click']);
-    await randomDelay(500, 900);
+    await randomDelay(STEP_MIN + 50, STEP_MAX + 90);
 
     // 4. Chọn nhãn "Khách mới" trong submenu
     const subItems = activePopover.querySelectorAll('.zmenu-sub .sub-menu .zmenu-item');
@@ -163,7 +170,8 @@
   };
 
   (async () => {
-    console.log(`Bắt đầu quét mục "Ưu tiên": bỏ qua stranger, chưa có tag thì gán "${targetTag}"...`);
+    const t0 = performance.now();
+    console.log(`[SPEED] Bắt đầu quét mục "Ưu tiên": bỏ qua stranger, chưa có tag thì gán "${targetTag}"...`);
     await clickUuTienTab();
 
     const scrollBox = findScrollContainer();
@@ -178,7 +186,7 @@
     let idleScrolls = 0;
 
     scrollBox.scrollTop = 0;
-    await randomDelay(600, 1000);
+    await randomDelay(250, 400);
 
     while (checkedCount < maxItemsToProcess) {
       const items = Array.from(document.querySelectorAll('.ReactVirtualized__Grid__innerScrollContainer .msg-item'))
@@ -199,13 +207,13 @@
 
         if (didAssign) {
           assignedCount++;
-          await randomDelay(2500, 5000);
-          if (assignedCount % 12 === 0) {
-            console.log(`Đã gán "${targetTag}" cho ${assignedCount} người, nghỉ giãn cách...`);
-            await randomDelay(10000, 18000);
+          await randomDelay(ACTION_MIN, ACTION_MAX);
+          if (BATCH_PAUSE_EVERY > 0 && assignedCount % BATCH_PAUSE_EVERY === 0) {
+            console.log(`[SPEED] Đã gán "${targetTag}" cho ${assignedCount} người, nghỉ giãn cách...`);
+            await randomDelay(4500, 6500);
           }
-        } else {
-          await randomDelay(120, 250);
+        } else if (SKIP_DELAY > 0) {
+          await new Promise(r => setTimeout(r, SKIP_DELAY));
         }
       }
 
@@ -213,20 +221,21 @@
         const atBottom = scrollBox.scrollTop + scrollBox.clientHeight >= scrollBox.scrollHeight - 4;
         if (atBottom) {
           idleScrolls++;
-          if (idleScrolls >= 3) break;
+          if (idleScrolls >= 2) break;
         } else {
           scrollBox.scrollTop = Math.min(
-            scrollBox.scrollTop + Math.floor(scrollBox.clientHeight * 0.75),
+            scrollBox.scrollTop + Math.floor(scrollBox.clientHeight * SCROLL_STEP_RATIO),
             scrollBox.scrollHeight
           );
           idleScrolls = 0;
         }
-        await randomDelay(700, 1200);
+        await new Promise(r => setTimeout(r, SCROLL_DELAY));
       } else {
         idleScrolls = 0;
       }
     }
 
-    console.log(`Hoàn tất! Đã duyệt ${checkedCount} người ở mục Ưu tiên, gán "${targetTag}" cho ${assignedCount} người chưa có tag.`);
+    const elapsedSec = ((performance.now() - t0) / 1000).toFixed(1);
+    console.log(`[SPEED] Hoàn tất trong ${elapsedSec}s! Duyệt ${checkedCount} người ở mục Ưu tiên, gán "${targetTag}" cho ${assignedCount} người chưa có tag.`);
   })();
 }
