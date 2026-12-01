@@ -1,4 +1,5 @@
 {
+  // Khôi phục console.log sạch từ iframe ẩn
   try {
     if (!window.__cleanConsoleLog) {
       const f = document.createElement('iframe');
@@ -11,9 +12,19 @@
     // Giữ nguyên console.log hiện tại nếu không thể tạo iframe ẩn
   }
 
-  const fromTag = "Đã lên đơn";     // Chỉ đổi nếu tag hiện tại là nhãn này
-  const toTag = "Đã từng đặt";     // Nhãn mới cần đổi sang
-  const maxItemsToProcess = 200;   // Giới hạn số lượng mỗi lượt chạy
+  // === CẤU HÌNH TỐC ĐỘ (CHỈNH NHANH TẠI ĐÂY) ===
+  const fromTag = "Đã lên đơn";       // Chỉ đổi nếu tag hiện tại là nhãn này
+  const toTag = "Đã từng đặt";       // Nhãn mới cần đổi sang
+  const maxItemsToProcess = 200;     // Giới hạn số lượng mỗi lượt chạy
+
+  const STEP_MIN = 130;             // Delay tối thiểu giữa các bước hover/click menu (ms)
+  const STEP_MAX = 250;             // Delay tối đa giữa các bước hover/click menu (ms)
+  const ACTION_MIN = 450;           // Nghỉ tối thiểu sau mỗi lần đổi tag thành công (ms)
+  const ACTION_MAX = 900;           // Nghỉ tối đa sau mỗi lần đổi tag thành công (ms)
+  const SKIP_DELAY = 20;            // Nghỉ ngắn khi bỏ qua item không khớp tag (ms)
+  const SCROLL_DELAY = 260;         // Thời gian chờ sau mỗi lần cuộn (ms)
+  const SCROLL_STEP_RATIO = 0.85;   // Tỷ lệ chiều cao khung cuộn mỗi bước
+  const BATCH_PAUSE_EVERY = 0;      // 0 = không nghỉ dài giữa chừng; đặt số (vd: 20) nếu muốn nghỉ giãn cách
 
   const randomDelay = (minMs, maxMs) => {
     const ms = Math.floor(Math.random() * (maxMs - minMs + 1)) + minMs;
@@ -63,17 +74,16 @@
 
     // Chỉ đổi nếu nhãn hiện tại đúng là "Đã lên đơn"
     if (currentTag !== fromTag) {
-      console.log(`[Bỏ qua] "${name}" | Tag hiện tại: "${currentTag || 'Không có'}"`);
       return false;
     }
 
     item.scrollIntoView({ block: 'nearest' });
-    await randomDelay(250, 450);
+    await randomDelay(STEP_MIN, STEP_MAX);
 
     // 1. Hover dòng để hiện nút Thêm
     const hoverTarget = item.querySelector('.conv-item') || item;
     fireMouse(hoverTarget, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove']);
-    await randomDelay(400, 750);
+    await randomDelay(STEP_MIN, STEP_MAX);
 
     // 2. Click dấu ba chấm "Thêm"
     const moreBtn = item.querySelector('.conv-action__menu-v2') || item.querySelector('[title="Thêm"]');
@@ -82,7 +92,7 @@
       return false;
     }
     fireMouse(moreBtn, ['mousedown', 'mouseup', 'click']);
-    await randomDelay(500, 900);
+    await randomDelay(STEP_MIN + 50, STEP_MAX + 90);
 
     // 3. Hover/click mục "Phân loại" trong .popover-v3
     const popovers = Array.from(document.querySelectorAll('.popover-v3'));
@@ -96,7 +106,7 @@
       return false;
     }
     fireMouse(phanLoaiBtn, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove', 'click']);
-    await randomDelay(500, 900);
+    await randomDelay(STEP_MIN + 50, STEP_MAX + 90);
 
     // 4. Click chọn nhãn "Đã từng đặt" trong submenu
     const subItems = activePopover.querySelectorAll('.zmenu-sub .sub-menu .zmenu-item');
@@ -116,7 +126,8 @@
   };
 
   (async () => {
-    console.log(`Bắt đầu quét: chỉ đổi "${fromTag}" sang "${toTag}"...`);
+    const t0 = performance.now();
+    console.log(`[SPEED] Bắt đầu quét: chỉ đổi "${fromTag}" sang "${toTag}"...`);
     const scrollBox = findScrollContainer();
     if (!scrollBox) {
       console.log('Không tìm thấy vùng cuộn của danh sách hội thoại.');
@@ -129,7 +140,7 @@
     let idleScrolls = 0;
 
     scrollBox.scrollTop = 0;
-    await randomDelay(600, 1000);
+    await randomDelay(250, 400);
 
     while (checkedCount < maxItemsToProcess) {
       const items = Array.from(document.querySelectorAll('.ReactVirtualized__Grid__innerScrollContainer .msg-item'))
@@ -150,13 +161,13 @@
 
         if (didConvert) {
           convertedCount++;
-          await randomDelay(2500, 5000);
-          if (convertedCount % 12 === 0) {
-            console.log(`Đã đổi ${convertedCount} hội thoại, nghỉ giãn cách...`);
-            await randomDelay(10000, 18000);
+          await randomDelay(ACTION_MIN, ACTION_MAX);
+          if (BATCH_PAUSE_EVERY > 0 && convertedCount % BATCH_PAUSE_EVERY === 0) {
+            console.log(`[SPEED] Đã đổi ${convertedCount} hội thoại, nghỉ giãn cách...`);
+            await randomDelay(4500, 6500);
           }
-        } else {
-          await randomDelay(120, 250);
+        } else if (SKIP_DELAY > 0) {
+          await new Promise(r => setTimeout(r, SKIP_DELAY));
         }
       }
 
@@ -164,20 +175,21 @@
         const atBottom = scrollBox.scrollTop + scrollBox.clientHeight >= scrollBox.scrollHeight - 4;
         if (atBottom) {
           idleScrolls++;
-          if (idleScrolls >= 3) break;
+          if (idleScrolls >= 2) break;
         } else {
           scrollBox.scrollTop = Math.min(
-            scrollBox.scrollTop + Math.floor(scrollBox.clientHeight * 0.75),
+            scrollBox.scrollTop + Math.floor(scrollBox.clientHeight * SCROLL_STEP_RATIO),
             scrollBox.scrollHeight
           );
           idleScrolls = 0;
         }
-        await randomDelay(700, 1200);
+        await new Promise(r => setTimeout(r, SCROLL_DELAY));
       } else {
         idleScrolls = 0;
       }
     }
 
-    console.log(`Hoàn tất! Đã duyệt ${checkedCount} người, đổi từ "${fromTag}" sang "${toTag}" cho ${convertedCount} người.`);
+    const elapsedSec = ((performance.now() - t0) / 1000).toFixed(1);
+    console.log(`[SPEED] Hoàn tất trong ${elapsedSec}s! Đã duyệt ${checkedCount} người, đổi từ "${fromTag}" sang "${toTag}" cho ${convertedCount} người.`);
   })();
 }
