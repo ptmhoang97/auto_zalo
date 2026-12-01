@@ -1,0 +1,222 @@
+{
+  // Khôi phục console.log sạch từ iframe ẩn
+  try {
+    if (!window.__cleanConsoleLog) {
+      const f = document.createElement('iframe');
+      f.style.display = 'none';
+      document.documentElement.appendChild(f);
+      window.__cleanConsoleLog = f.contentWindow.console.log.bind(f.contentWindow.console);
+    }
+    window.console.log = window.__cleanConsoleLog;
+  } catch (e) {
+    // Giữ nguyên console.log hiện tại nếu không thể tạo iframe ẩn
+  }
+
+  const requiredTag = "Khách mới";
+  const targetActionText = "Chuyển sang mục Khác";
+  const maxItemsToProcess = 200;
+
+  const randomDelay = (minMs, maxMs) => {
+    const ms = Math.floor(Math.random() * (maxMs - minMs + 1)) + minMs;
+    return new Promise(resolve => setTimeout(resolve, ms));
+  };
+
+  const fireMouse = (el, types) => {
+    const rect = el.getBoundingClientRect();
+    types.forEach(type => {
+      el.dispatchEvent(new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        view: window,
+        clientX: rect.left + rect.width / 2,
+        clientY: rect.top + rect.height / 2
+      }));
+    });
+  };
+
+  const getItemName = (item) =>
+    item.querySelector('.conv-item-title__name')?.textContent.replace(/\u00a0/g, ' ').trim() || '(Không tên)';
+
+  const isStrangerItem = (item) => {
+    const name = getItemName(item);
+    return Boolean(
+      item.querySelector('.stranger-avatar, .fa-Stranger_24_Filled') ||
+      name === 'Tin nhắn từ người lạ'
+    );
+  };
+
+  const getCurrentTag = (item) => {
+    const labelEl = item.querySelector('.conv__label');
+    if (!labelEl) return '';
+    const rect = labelEl.getBoundingClientRect();
+    const style = window.getComputedStyle(labelEl);
+    const isVisible = rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+    if (!isVisible) return '';
+    return (labelEl.getAttribute('title') || labelEl.getAttribute('aria-label') || '').trim();
+  };
+
+  // Bấm chuyển sang tab "Ưu tiên" trước khi quét danh sách
+  const clickUuTienTab = async () => {
+    const uuTienLabel = document.querySelector('.tab-main [data-translate-inner="STR_TAB_CONV_FOCUS"]');
+    const uuTienTab = uuTienLabel?.closest('.tab-item') || Array.from(document.querySelectorAll('.tab-main .tab-item')).find(el =>
+      (el.textContent || '').replace(/\u00a0/g, ' ').trim() === 'Ưu tiên'
+    );
+
+    if (!uuTienTab) {
+      console.log('[Cảnh báo] Không tìm thấy tab "Ưu tiên" trên thanh tab-main.');
+      return false;
+    }
+
+    if (uuTienTab.classList.contains('selected')) {
+      console.log('[OK] Đang ở sẵn tab "Ưu tiên".');
+      return true;
+    }
+
+    const clickTarget = uuTienLabel || uuTienTab;
+    fireMouse(clickTarget, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove', 'mousedown', 'mouseup', 'click']);
+    console.log('[OK] Đã bấm chuyển sang tab "Ưu tiên", đang chờ tải danh sách...');
+    await randomDelay(800, 1300);
+    return true;
+  };
+
+  const findScrollContainer = () => {
+    const inner = document.querySelector('.ReactVirtualized__Grid__innerScrollContainer');
+    let el = inner?.parentElement;
+    while (el) {
+      const style = window.getComputedStyle(el);
+      const canScrollY = (style.overflowY === 'auto' || style.overflowY === 'scroll') && el.scrollHeight > el.clientHeight;
+      if (canScrollY) return el;
+      el = el.parentElement;
+    }
+    return inner?.parentElement || null;
+  };
+
+  const getItemKey = (item) => {
+    const id = item.getAttribute('anim-data-id');
+    const name = getItemName(item);
+    const top = item.style.top || '';
+    return id || `${name}__${top}`;
+  };
+
+  const moveToOtherIfMatchedTag = async (item) => {
+    const name = getItemName(item);
+
+    if (isStrangerItem(item)) {
+      console.log(`[Bỏ qua] "${name}" là stranger`);
+      return false;
+    }
+
+    const currentTag = getCurrentTag(item);
+    if (currentTag !== requiredTag) {
+      console.log(`[Bỏ qua] "${name}" | Tag hiện tại: "${currentTag || 'Không có'}"`);
+      return false;
+    }
+
+    item.scrollIntoView({ block: 'nearest' });
+    await randomDelay(250, 450);
+
+    // 1. Hover dòng để nút Thêm khả dụng
+    const hoverTarget = item.querySelector('.conv-item') || item;
+    fireMouse(hoverTarget, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove']);
+    await randomDelay(350, 650);
+
+    // 2. Bấm nút dấu ba chấm "Thêm"
+    const moreBtn = item.querySelector('.conv-action__menu-v2') || item.querySelector('[title="Thêm"]');
+    if (!moreBtn) {
+      console.log(`[Lỗi] Không tìm thấy nút Thêm cho "${name}"`);
+      return false;
+    }
+    fireMouse(moreBtn, ['mousedown', 'mouseup', 'click']);
+    await randomDelay(450, 800);
+
+    // 3. Tìm và bấm "Chuyển sang mục Khác" trong bảng menu .popover-v3
+    const popovers = Array.from(document.querySelectorAll('.popover-v3'));
+    const activePopover = popovers.reverse().find(p => {
+      const r = p.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    });
+
+    const menuItems = activePopover ? Array.from(activePopover.querySelectorAll('.zmenu-item')) : [];
+    const moveOtherBtn = menuItems.find(el => {
+      const text = (el.textContent || '').replace(/\u00a0/g, ' ').trim();
+      return text.includes(targetActionText);
+    });
+
+    if (moveOtherBtn) {
+      fireMouse(moveOtherBtn, ['mousedown', 'mouseup', 'click']);
+      console.log(`[OK] "${name}" (tag "${currentTag}") -> Đã bấm "${targetActionText}"`);
+      return true;
+    } else {
+      console.log(`[Lỗi] Không thấy nút "${targetActionText}" cho "${name}"`);
+      return false;
+    }
+  };
+
+  (async () => {
+    console.log(`Bắt đầu quét mục "Ưu tiên": chuyển tag "${requiredTag}" sang mục "Khác"...`);
+    await clickUuTienTab();
+
+    const scrollBox = findScrollContainer();
+    if (!scrollBox) {
+      console.log('Không tìm thấy vùng cuộn của danh sách hội thoại.');
+      return;
+    }
+
+    const processedKeys = new Set();
+    let checkedCount = 0;
+    let movedCount = 0;
+    let idleScrolls = 0;
+
+    scrollBox.scrollTop = 0;
+    await randomDelay(600, 1000);
+
+    while (checkedCount < maxItemsToProcess) {
+      const items = Array.from(document.querySelectorAll('.ReactVirtualized__Grid__innerScrollContainer .msg-item'))
+        .sort((a, b) => parseFloat(a.style.top || 0) - parseFloat(b.style.top || 0));
+
+      let foundUnprocessed = false;
+
+      for (const item of items) {
+        if (checkedCount >= maxItemsToProcess) break;
+        const key = getItemKey(item);
+        if (processedKeys.has(key)) continue;
+
+        processedKeys.add(key);
+        foundUnprocessed = true;
+        checkedCount++;
+
+        const didMove = await moveToOtherIfMatchedTag(item);
+
+        if (didMove) {
+          movedCount++;
+          await randomDelay(2500, 5000);
+          if (movedCount % 12 === 0) {
+            console.log(`Đã chuyển sang mục Khác ${movedCount} người, nghỉ giãn cách...`);
+            await randomDelay(10000, 18000);
+          }
+        } else {
+          await randomDelay(120, 250);
+        }
+      }
+
+      if (!foundUnprocessed) {
+        const atBottom = scrollBox.scrollTop + scrollBox.clientHeight >= scrollBox.scrollHeight - 4;
+        if (atBottom) {
+          idleScrolls++;
+          if (idleScrolls >= 3) break;
+        } else {
+          scrollBox.scrollTop = Math.min(
+            scrollBox.scrollTop + Math.floor(scrollBox.clientHeight * 0.75),
+            scrollBox.scrollHeight
+          );
+          idleScrolls = 0;
+        }
+        await randomDelay(700, 1200);
+      } else {
+        idleScrolls = 0;
+      }
+    }
+
+    console.log(`Hoàn tất! Đã duyệt ${checkedCount} người ở mục Ưu tiên, chuyển sang mục Khác ${movedCount} người có tag "${requiredTag}".`);
+  })();
+}
