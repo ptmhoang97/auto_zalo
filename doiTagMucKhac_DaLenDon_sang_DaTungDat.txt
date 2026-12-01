@@ -1,0 +1,183 @@
+{
+  try {
+    if (!window.__cleanConsoleLog) {
+      const f = document.createElement('iframe');
+      f.style.display = 'none';
+      document.documentElement.appendChild(f);
+      window.__cleanConsoleLog = f.contentWindow.console.log.bind(f.contentWindow.console);
+    }
+    window.console.log = window.__cleanConsoleLog;
+  } catch (e) {
+    // Giữ nguyên console.log hiện tại nếu không thể tạo iframe ẩn
+  }
+
+  const fromTag = "Đã lên đơn";     // Chỉ đổi nếu tag hiện tại là nhãn này
+  const toTag = "Đã từng đặt";     // Nhãn mới cần đổi sang
+  const maxItemsToProcess = 200;   // Giới hạn số lượng mỗi lượt chạy
+
+  const randomDelay = (minMs, maxMs) => {
+    const ms = Math.floor(Math.random() * (maxMs - minMs + 1)) + minMs;
+    return new Promise(resolve => setTimeout(resolve, ms));
+  };
+
+  const fireMouse = (el, types) => {
+    const rect = el.getBoundingClientRect();
+    types.forEach(type => {
+      el.dispatchEvent(new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        view: window,
+        clientX: rect.left + rect.width / 2,
+        clientY: rect.top + rect.height / 2
+      }));
+    });
+  };
+
+  const getCurrentTag = (item) => {
+    const labelEl = item.querySelector('.conv__label');
+    return (labelEl?.getAttribute('title') || labelEl?.getAttribute('aria-label') || '').trim();
+  };
+
+  const findScrollContainer = () => {
+    const inner = document.querySelector('.ReactVirtualized__Grid__innerScrollContainer');
+    let el = inner?.parentElement;
+    while (el) {
+      const style = window.getComputedStyle(el);
+      const canScrollY = (style.overflowY === 'auto' || style.overflowY === 'scroll') && el.scrollHeight > el.clientHeight;
+      if (canScrollY) return el;
+      el = el.parentElement;
+    }
+    return inner?.parentElement || null;
+  };
+
+  const getItemKey = (item) => {
+    const id = item.getAttribute('anim-data-id');
+    const name = item.querySelector('.conv-item-title__name')?.textContent.replace(/\u00a0/g, ' ').trim() || '';
+    const top = item.style.top || '';
+    return id || `${name}__${top}`;
+  };
+
+  const convertTagIfMatched = async (item) => {
+    const name = item.querySelector('.conv-item-title__name')?.textContent.replace(/\u00a0/g, ' ').trim() || '(Không tên)';
+    const currentTag = getCurrentTag(item);
+
+    // Chỉ đổi nếu nhãn hiện tại đúng là "Đã lên đơn"
+    if (currentTag !== fromTag) {
+      console.log(`[Bỏ qua] "${name}" | Tag hiện tại: "${currentTag || 'Không có'}"`);
+      return false;
+    }
+
+    item.scrollIntoView({ block: 'nearest' });
+    await randomDelay(250, 450);
+
+    // 1. Hover dòng để hiện nút Thêm
+    const hoverTarget = item.querySelector('.conv-item') || item;
+    fireMouse(hoverTarget, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove']);
+    await randomDelay(400, 750);
+
+    // 2. Click dấu ba chấm "Thêm"
+    const moreBtn = item.querySelector('.conv-action__menu-v2') || item.querySelector('[title="Thêm"]');
+    if (!moreBtn) {
+      console.log(`[Lỗi] Không thấy nút Thêm cho "${name}"`);
+      return false;
+    }
+    fireMouse(moreBtn, ['mousedown', 'mouseup', 'click']);
+    await randomDelay(500, 900);
+
+    // 3. Hover/click mục "Phân loại" trong .popover-v3
+    const popovers = Array.from(document.querySelectorAll('.popover-v3'));
+    const activePopover = popovers.reverse().find(p => {
+      const r = p.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    });
+    const phanLoaiBtn = activePopover?.querySelector('[data-translate-inner="STR_LABEL_CLASS_2"]')?.closest('.zmenu-item');
+    if (!phanLoaiBtn) {
+      console.log(`[Lỗi] Không thấy mục Phân loại cho "${name}"`);
+      return false;
+    }
+    fireMouse(phanLoaiBtn, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove', 'click']);
+    await randomDelay(500, 900);
+
+    // 4. Click chọn nhãn "Đã từng đặt" trong submenu
+    const subItems = activePopover.querySelectorAll('.zmenu-sub .sub-menu .zmenu-item');
+    const tagBtn = Array.from(subItems).find(sub => {
+      const text = (sub.textContent || '').replace(/\u00a0/g, ' ').trim();
+      return text.includes(toTag);
+    });
+
+    if (tagBtn) {
+      fireMouse(tagBtn, ['mousedown', 'mouseup', 'click']);
+      console.log(`[OK] "${name}": "${fromTag}" -> "${toTag}"`);
+      return true;
+    } else {
+      console.log(`[Lỗi] Không thấy nhãn "${toTag}" cho "${name}"`);
+      return false;
+    }
+  };
+
+  (async () => {
+    console.log(`Bắt đầu quét: chỉ đổi "${fromTag}" sang "${toTag}"...`);
+    const scrollBox = findScrollContainer();
+    if (!scrollBox) {
+      console.log('Không tìm thấy vùng cuộn của danh sách hội thoại.');
+      return;
+    }
+
+    const processedKeys = new Set();
+    let checkedCount = 0;
+    let convertedCount = 0;
+    let idleScrolls = 0;
+
+    scrollBox.scrollTop = 0;
+    await randomDelay(600, 1000);
+
+    while (checkedCount < maxItemsToProcess) {
+      const items = Array.from(document.querySelectorAll('.ReactVirtualized__Grid__innerScrollContainer .msg-item'))
+        .sort((a, b) => parseFloat(a.style.top || 0) - parseFloat(b.style.top || 0));
+
+      let foundUnprocessed = false;
+
+      for (const item of items) {
+        if (checkedCount >= maxItemsToProcess) break;
+        const key = getItemKey(item);
+        if (processedKeys.has(key)) continue;
+
+        processedKeys.add(key);
+        foundUnprocessed = true;
+        checkedCount++;
+
+        const didConvert = await convertTagIfMatched(item);
+
+        if (didConvert) {
+          convertedCount++;
+          await randomDelay(2500, 5000);
+          if (convertedCount % 12 === 0) {
+            console.log(`Đã đổi ${convertedCount} hội thoại, nghỉ giãn cách...`);
+            await randomDelay(10000, 18000);
+          }
+        } else {
+          await randomDelay(120, 250);
+        }
+      }
+
+      if (!foundUnprocessed) {
+        const atBottom = scrollBox.scrollTop + scrollBox.clientHeight >= scrollBox.scrollHeight - 4;
+        if (atBottom) {
+          idleScrolls++;
+          if (idleScrolls >= 3) break;
+        } else {
+          scrollBox.scrollTop = Math.min(
+            scrollBox.scrollTop + Math.floor(scrollBox.clientHeight * 0.75),
+            scrollBox.scrollHeight
+          );
+          idleScrolls = 0;
+        }
+        await randomDelay(700, 1200);
+      } else {
+        idleScrolls = 0;
+      }
+    }
+
+    console.log(`Hoàn tất! Đã duyệt ${checkedCount} người, đổi từ "${fromTag}" sang "${toTag}" cho ${convertedCount} người.`);
+  })();
+}
