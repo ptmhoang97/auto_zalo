@@ -1,12 +1,16 @@
 {
   // Khôi phục console.log sạch từ iframe ẩn
-  if (!window.__cleanConsoleLog) {
-    const f = document.createElement('iframe');
-    f.style.display = 'none';
-    document.documentElement.appendChild(f);
-    window.__cleanConsoleLog = f.contentWindow.console.log.bind(f.contentWindow.console);
+  try {
+    if (!window.__cleanConsoleLog) {
+      const f = document.createElement('iframe');
+      f.style.display = 'none';
+      document.documentElement.appendChild(f);
+      window.__cleanConsoleLog = f.contentWindow.console.log.bind(f.contentWindow.console);
+    }
+    window.console.log = window.__cleanConsoleLog;
+  } catch (e) {
+    // Giữ nguyên console.log hiện tại nếu không thể tạo iframe ẩn
   }
-  window.console.log = window.__cleanConsoleLog;
 
   const requiredTag = "Đã từng đặt";
   const targetActionText = "Chuyển sang mục Ưu tiên";
@@ -28,6 +32,30 @@
         clientY: rect.top + rect.height / 2
       }));
     });
+  };
+
+  // Bấm chuyển sang tab "Khác" trước khi quét danh sách
+  const clickKhacTab = async () => {
+    const khacLabel = document.querySelector('.tab-main [data-translate-inner="STR_TAB_CONV_OTHER"]');
+    const khacTab = khacLabel?.closest('.tab-item') || Array.from(document.querySelectorAll('.tab-main .tab-item')).find(el =>
+      (el.textContent || '').replace(/\u00a0/g, ' ').trim() === 'Khác'
+    );
+
+    if (!khacTab) {
+      console.log('[Cảnh báo] Không tìm thấy tab "Khác" trên thanh tab-main.');
+      return false;
+    }
+
+    if (khacTab.classList.contains('selected')) {
+      console.log('[OK] Đang ở sẵn tab "Khác".');
+      return true;
+    }
+
+    const clickTarget = khacLabel || khacTab;
+    fireMouse(clickTarget, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove', 'mousedown', 'mouseup', 'click']);
+    console.log('[OK] Đã bấm chuyển sang tab "Khác", đang chờ tải danh sách...');
+    await randomDelay(800, 1300);
+    return true;
   };
 
   const getCurrentTag = (item) => {
@@ -101,7 +129,9 @@
   };
 
   (async () => {
-    console.log(`Bắt đầu quét tìm tag "${requiredTag}" để chuyển ưu tiên...`);
+    console.log(`Bắt đầu quét tìm tag "${requiredTag}" trong mục "Khác" để chuyển ưu tiên...`);
+    await clickKhacTab();
+
     const scrollBox = findScrollContainer();
     if (!scrollBox) {
       console.log('Không tìm thấy vùng cuộn của danh sách hội thoại.');
