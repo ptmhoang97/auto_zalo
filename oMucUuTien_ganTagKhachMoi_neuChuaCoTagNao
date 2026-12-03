@@ -15,15 +15,14 @@
   // === CẤU HÌNH TỐC ĐỘ (CHỈNH NHANH TẠI ĐÂY) ===
   const targetTag = "Khách mới";       // Nhãn phân loại cần gán khi chưa có tag
   const maxItemsToProcess = 200;     // Giới hạn số lượng duyệt mỗi lượt chạy
-
-  const STEP_MIN = 130;             // Delay tối thiểu giữa các bước hover/click menu (ms)
-  const STEP_MAX = 250;             // Delay tối đa giữa các bước hover/click menu (ms)
-  const ACTION_MIN = 450;           // Nghỉ tối thiểu sau mỗi lần gán tag thành công (ms)
-  const ACTION_MAX = 900;           // Nghỉ tối đa sau mỗi lần gán tag thành công (ms)
-  const SKIP_DELAY = 20;            // Nghỉ ngắn khi bỏ qua item stranger hoặc đã có tag (ms)
-  const SCROLL_DELAY = 260;         // Thời gian chờ sau mỗi lần cuộn (ms)
-  const SCROLL_STEP_RATIO = 0.85;   // Tỷ lệ chiều cao khung cuộn mỗi bước
-  const BATCH_PAUSE_EVERY = 0;      // 0 = không nghỉ dài giữa chừng; đặt số (vd: 20) nếu muốn nghỉ giãn cách
+  const STEP_MIN = 130;              // Delay tối thiểu giữa các bước hover/click menu (ms)
+  const STEP_MAX = 250;              // Delay tối đa giữa các bước hover/click menu (ms)
+  const ACTION_MIN = 450;            // Nghỉ tối thiểu sau mỗi lần gán tag thành công (ms)
+  const ACTION_MAX = 900;            // Nghỉ tối đa sau mỗi lần gán tag thành công (ms)
+  const SKIP_DELAY = 20;             // Nghỉ ngắn khi bỏ qua item stranger hoặc đã có tag (ms)
+  const SCROLL_DELAY = 260;          // Thời gian chờ sau mỗi lần cuộn (ms)
+  const SCROLL_STEP_RATIO = 0.85;    // Tỷ lệ chiều cao khung cuộn mỗi bước
+  const BATCH_PAUSE_EVERY = 0;       // 0 = không nghỉ dài giữa chừng; đặt số (vd: 20) nếu muốn nghỉ giãn cách
 
   const randomDelay = (minMs, maxMs) => {
     const ms = Math.floor(Math.random() * (maxMs - minMs + 1)) + minMs;
@@ -83,11 +82,13 @@
   const hasAnyTag = (item) => {
     const labelEl = item.querySelector('.conv__label');
     if (!labelEl) return false;
+
     const rect = labelEl.getBoundingClientRect();
     const style = window.getComputedStyle(labelEl);
     const title = (labelEl.getAttribute('title') || labelEl.getAttribute('aria-label') || '').trim();
     const hasColoredIcon = Boolean(labelEl.querySelector('i, svg, span'));
     const isVisible = rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+
     return isVisible && (Boolean(title) || hasColoredIcon);
   };
 
@@ -110,19 +111,71 @@
     return id || `${name}__${top}`;
   };
 
-  const assignTagIfNoTag = async (item) => {
-    const name = getItemName(item);
+  // Kiểm tra phần tử có đang hiển thị và không bị disable hay không
+  const isButtonReady = (el) => {
+    if (!el) return false;
+    const rect = el.getBoundingClientRect();
+    const style = window.getComputedStyle(el);
+    const disabledAttr = el.getAttribute('data-disabled');
+    return (
+      rect.width > 0 &&
+      rect.height > 0 &&
+      style.display !== 'none' &&
+      style.visibility !== 'hidden' &&
+      !el.classList.contains('disabled') &&
+      disabledAttr !== 'true'
+    );
+  };
 
-    if (isStrangerItem(item)) {
+  // Mở khung chat, bấm "Gửi kết bạn" ở banner và xác nhận nút "Kết bạn" trong popup nếu xuất hiện
+  const sendFriendRequestIfNeeded = async (item, name) => {
+    const convTarget = item.querySelector('.conv-item') || item;
+    fireMouse(convTarget, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove', 'mousedown', 'mouseup', 'click']);
+    // Chờ khung chat bên phải render thanh banner kết bạn
+    await randomDelay(350, 550);
+
+    const addFriendLabel = document.querySelector('[data-translate-inner="STR_FRIEND_REQ_SEND"]');
+    if (!addFriendLabel) {
       return false;
     }
 
+    const addFriendBtn = addFriendLabel.closest('.z-banner__action, .z--btn--v2') || addFriendLabel.parentElement;
+    if (!isButtonReady(addFriendBtn)) {
+      return false;
+    }
+
+    fireMouse(addFriendBtn, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove', 'mousedown', 'mouseup', 'click']);
+    console.log(`[OK] Đã bấm "Gửi kết bạn" trên banner cho "${name}"`);
+
+    // Chờ popup lời mời kết bạn mở ra rồi bấm nút "Kết bạn" chính
+    await randomDelay(350, 550);
+    const confirmBtn =
+      document.querySelector('[data-id="btn_AddFrd_Add"]') ||
+      document.querySelector('[data-translate-inner="STR_PROFILE_ADD_FRIEND"]')?.closest('.z--btn--v2, button');
+
+    if (isButtonReady(confirmBtn)) {
+      fireMouse(confirmBtn, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove', 'mousedown', 'mouseup', 'click']);
+      console.log(`[OK] Đã xác nhận nút "Kết bạn" trong popup cho "${name}"`);
+      await randomDelay(350, 550);
+    }
+
+    return true;
+  };
+
+  const assignTagIfNoTag = async (item) => {
+    const name = getItemName(item);
+    if (isStrangerItem(item)) {
+      return false;
+    }
     if (hasAnyTag(item)) {
       return false;
     }
 
     item.scrollIntoView({ block: 'nearest' });
     await randomDelay(STEP_MIN, STEP_MAX);
+
+    // 0. Mở hội thoại, bấm "Gửi kết bạn" và xác nhận popup trước khi gán tag
+    await sendFriendRequestIfNeeded(item, name);
 
     // 1. Hover dòng để hiện nút Thêm
     const hoverTarget = item.querySelector('.conv-item') || item;
@@ -144,6 +197,7 @@
       const r = p.getBoundingClientRect();
       return r.width > 0 && r.height > 0;
     });
+
     const phanLoaiBtn = activePopover?.querySelector('[data-translate-inner="STR_LABEL_CLASS_2"]')?.closest('.zmenu-item');
     if (!phanLoaiBtn) {
       console.log(`[Lỗi] Không thấy mục Phân loại cho "${name}"`);
@@ -171,7 +225,8 @@
 
   (async () => {
     const t0 = performance.now();
-    console.log(`[SPEED] Bắt đầu quét mục "Ưu tiên": bỏ qua stranger, chưa có tag thì gán "${targetTag}"...`);
+    console.log(`[SPEED] Bắt đầu quét mục "Ưu tiên": bỏ qua stranger, gửi kết bạn & gán "${targetTag}" nếu chưa có tag...`);
+
     await clickUuTienTab();
 
     const scrollBox = findScrollContainer();
@@ -196,6 +251,7 @@
 
       for (const item of items) {
         if (checkedCount >= maxItemsToProcess) break;
+
         const key = getItemKey(item);
         if (processedKeys.has(key)) continue;
 
@@ -204,10 +260,10 @@
         checkedCount++;
 
         const didAssign = await assignTagIfNoTag(item);
-
         if (didAssign) {
           assignedCount++;
           await randomDelay(ACTION_MIN, ACTION_MAX);
+
           if (BATCH_PAUSE_EVERY > 0 && assignedCount % BATCH_PAUSE_EVERY === 0) {
             console.log(`[SPEED] Đã gán "${targetTag}" cho ${assignedCount} người, nghỉ giãn cách...`);
             await randomDelay(4500, 6500);
