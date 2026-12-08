@@ -1,0 +1,363 @@
+{
+  // Khôi phục console.log sạch từ iframe ẩn
+  try {
+    if (!window.__cleanConsoleLog) {
+      const f = document.createElement('iframe');
+      f.style.display = 'none';
+      document.documentElement.appendChild(f);
+      window.__cleanConsoleLog = f.contentWindow.console.log.bind(f.contentWindow.console);
+    }
+    window.console.log = window.__cleanConsoleLog;
+  } catch (e) {
+    // Giữ nguyên console.log hiện tại nếu không thể tạo iframe ẩn
+  }
+
+  // === TÙY CHỈNH NHANH TẠI ĐÂY ===
+  const minDaysThreshold = 7;             // Ngưỡng tối thiểu (x ngày): gửi nếu tuổi tin nhắn cuối >= x ngày
+  const maxDaysAge = Infinity;            // Ngưỡng tối đa (ngày): chặn nếu tin nhắn quá cũ (vd: 30). Đặt Infinity = không giới hạn trên
+  const quickReplyKeyword = "/gioithieu"; // Từ khóa tin nhắn nhanh cần chọn (để "" nếu muốn lấy mục đầu tiên)
+  const enableQuickReply = true;          // Bật/tắt gửi tin nhắn nhanh khi thỏa điều kiện ngày
+
+  // SPEED_FACTOR: > 1 chạy chậm lại (vd: 1.3), < 1 chạy nhanh lên (vd: 0.75), = 1 giữ nguyên chuẩn
+  const SPEED_FACTOR = 1;
+
+  // RUN_MODE: "single" = chỉ xử lý 1 người đầu tiên thỏa điều kiện rồi dừng | "full" = chạy full theo maxItemsToProcess
+  const RUN_MODE = "full";
+
+  // === CẤU HÌNH GIỚI HẠN & CUỘN ===
+  const maxItemsToProcess = 1000;         // Giới hạn số dòng duyệt mỗi lượt (đặt Infinity nếu muốn chạy hết)
+  const scrollStepRatio = 0.35;           // Cuộn bước 35% khung nhìn để gối đầu, hạn chế sót dòng
+  const minScrollStepPx = 140;            // Bước cuộn tối thiểu (px)
+  const maxIdleScrolls = 4;               // Số lần kiểm tra lại ở đáy danh sách trước khi kết thúc
+
+  // === BẢNG DELAY CHUẨN (ms) — ĐƯỢC TỰ ĐỘNG NHÂN VỚI SPEED_FACTOR ===
+  const TIMING = {
+    tabSwitch: [550, 850],
+    chatOpen: [500, 800],
+    quickMenuOpen: [400, 660],
+    quickItemSelect: [460, 740],
+    afterSend: [600, 950],
+    afterItemLoop: [800, 1400],
+    skip: 40,
+    scrollWait: 450,
+    initialScroll: [400, 650],
+    batchEvery: 15,
+    batchPause: [5000, 8000]
+  };
+
+  const isSingleMode = RUN_MODE === "single" || RUN_MODE === 1;
+  const effectiveMaxItems = isSingleMode ? 1 : maxItemsToProcess;
+  const maxProcessedTargets = isSingleMode ? 1 : Infinity;
+
+  const waitRange = (range) => {
+    const [rawMin, rawMax] = Array.isArray(range) ? range : [range, range];
+    const factor = Number.isFinite(SPEED_FACTOR) && SPEED_FACTOR > 0 ? SPEED_FACTOR : 1;
+    const minMs = Math.max(15, Math.round(rawMin * factor));
+    const maxMs = Math.max(minMs, Math.round(rawMax * factor));
+    const ms = Math.floor(Math.random() * (maxMs - minMs + 1)) + minMs;
+    return new Promise(resolve => setTimeout(resolve, ms));
+  };
+
+  const fireMouse = (el, types) => {
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    types.forEach(type => {
+      el.dispatchEvent(new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        view: window,
+        clientX: rect.left + rect.width / 2,
+        clientY: rect.top + rect.height / 2
+      }));
+    });
+  };
+
+  const isElementVisible = (el) => {
+    if (!el) return false;
+    const rect = el.getBoundingClientRect();
+    const style = window.getComputedStyle(el);
+    return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+  };
+
+  const isButtonReady = (el) => {
+    if (!el || !isElementVisible(el)) return false;
+    const disabledAttr = el.getAttribute('data-disabled');
+    return !el.classList.contains('disabled') && disabledAttr !== 'true';
+  };
+
+  const normalizeText = (str) => (str || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+
+  const getItemName = (item) =>
+    normalizeText(item.querySelector('.conv-item-title__name')?.textContent) || '(Không tên)';
+
+  const isStrangerItem = (item) => {
+    const name = getItemName(item);
+    return Boolean(
+      item.querySelector('.stranger-avatar, .fa-Stranger_24_Filled') ||
+      name === 'Tin nhắn từ người lạ'
+    );
+  };
+
+  // Đọc chuỗi thời gian tin nhắn cuối từ .preview-time
+  const getPreviewTimeText = (item) => {
+    const previewEl = item.querySelector('.conv-item-title__more .preview-time, .preview-time');
+    return normalizeText(previewEl?.textContent);
+  };
+
+  // Quy đổi thời gian tin nhắn cuối (phút, giờ, ngày, hôm qua, dd/mm, dd/mm/yyyy) sang số ngày
+  const parseLastMessageAgeDays = (item) => {
+    const raw = getPreviewTimeText(item);
+    if (!raw) return null;
+    const lower = raw.toLowerCase();
+
+    if (lower.includes('vừa xong') || lower.includes('giây')) return 0;
+
+    const minuteMatch = lower.match(/(\d+)\s*(phút|ph|min)/);
+    if (minuteMatch) {
+      return parseInt(minuteMatch[1], 10) / (60 * 24);
+    }
+
+    const hourMatch = lower.match(/(\d+)\s*(giờ|h|hr)/);
+    if (hourMatch) {
+      return parseInt(hourMatch[1], 10) / 24;
+    }
+
+    const dayMatch = lower.match(/(\d+)\s*(ngày|day)/);
+    if (dayMatch) {
+      return parseInt(dayMatch[1], 10);
+    }
+
+    const weekMatch = lower.match(/(\d+)\s*(tuần|week)/);
+    if (weekMatch) {
+      return parseInt(weekMatch[1], 10) * 7;
+    }
+
+    if (lower.includes('hôm qua') || lower.includes('yesterday')) return 1;
+    if (lower.includes('hôm nay') || lower.includes('today')) return 0;
+
+    // Định dạng ngày dd/mm hoặc dd/mm/yyyy (ví dụ: "27/11" hoặc "27/11/2026")
+    const dateMatch = lower.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/);
+    if (dateMatch) {
+      const day = parseInt(dateMatch[1], 10);
+      const month = parseInt(dateMatch[2], 10) - 1;
+      const now = new Date();
+      let year = dateMatch[3] ? parseInt(dateMatch[3], 10) : now.getFullYear();
+      if (year < 100) year += 2000;
+
+      // Nếu không ghi năm và tháng > tháng hiện tại -> thuộc năm trước
+      if (!dateMatch[3] && month > now.getMonth()) {
+        year -= 1;
+      }
+
+      const targetDate = new Date(year, month, day);
+      if (!Number.isNaN(targetDate.getTime())) {
+        const nowMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const diffMs = nowMidnight.getTime() - targetDate.getTime();
+        return Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
+      }
+    }
+
+    return null;
+  };
+
+  // Bấm chuyển sang tab "Ưu tiên" trước khi quét
+  const clickUuTienTab = async () => {
+    const uuTienLabel = document.querySelector('.tab-main [data-translate-inner="STR_TAB_CONV_FOCUS"]');
+    const uuTienTab = uuTienLabel?.closest('.tab-item') || Array.from(document.querySelectorAll('.tab-main .tab-item')).find(
+      el => normalizeText(el.textContent) === 'Ưu tiên'
+    );
+    if (!uuTienTab) {
+      console.log('[Cảnh báo] Không tìm thấy tab "Ưu tiên".');
+      return false;
+    }
+    if (!uuTienTab.classList.contains('selected')) {
+      const clickTarget = uuTienLabel || uuTienTab;
+      fireMouse(clickTarget, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove', 'mousedown', 'mouseup', 'click']);
+      console.log('[OK] Đã bấm vào tab "Ưu tiên".');
+      await waitRange(TIMING.tabSwitch);
+    }
+    return true;
+  };
+
+  const findScrollContainer = () => {
+    const inner = document.querySelector('.ReactVirtualized__Grid__innerScrollContainer');
+    let el = inner?.parentElement;
+    while (el) {
+      const style = window.getComputedStyle(el);
+      const canScrollY = (style.overflowY === 'auto' || style.overflowY === 'scroll') && el.scrollHeight > el.clientHeight;
+      if (canScrollY) return el;
+      el = el.parentElement;
+    }
+    return inner?.parentElement || null;
+  };
+
+  const getItemKeys = (item) => {
+    const id = item.getAttribute('anim-data-id') || item.getAttribute('data-id') || '';
+    const name = getItemName(item);
+    const top = item.style.top || '';
+    const keys = [`person:${name.toLowerCase()}`];
+    if (id) keys.push(`id:${id}`);
+    if (top) keys.push(`top:${top}`);
+    return keys;
+  };
+
+  const isAlreadyProcessed = (item, processedKeys) =>
+    getItemKeys(item).some(k => processedKeys.has(k));
+
+  const markItemProcessed = (item, processedKeys) =>
+    getItemKeys(item).forEach(k => processedKeys.add(k));
+
+  // Gửi tin nhắn nhanh trong khung chat đang mở
+  const sendQuickMessage = async (name) => {
+    if (!enableQuickReply) {
+      console.log(`[Info] Đang tắt gửi tin nhắn nhanh (enableQuickReply = false) cho "${name}".`);
+      return false;
+    }
+
+    const quickBtn =
+      document.querySelector('#QR_ChatBar-Btn') ||
+      document.querySelector('[data-id="btn_QuickMsg_Entry"]') ||
+      document.querySelector('[data-translate-title="STR_QR_INSERT"]');
+
+    if (!isButtonReady(quickBtn)) {
+      console.log(`[Cảnh báo] Nút Tin nhắn nhanh chưa sẵn sàng cho "${name}".`);
+      return false;
+    }
+
+    fireMouse(quickBtn, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove', 'mousedown', 'mouseup', 'click']);
+    await waitRange(TIMING.quickMenuOpen);
+
+    const quickItems = Array.from(document.querySelectorAll('.qri')).filter(isElementVisible);
+    if (quickItems.length === 0) {
+      console.log(`[Lỗi] Không tìm thấy mục tin nhắn nhanh nào cho "${name}".`);
+      return false;
+    }
+
+    const matchedQuickItem =
+      quickItems.find(qri => {
+        const kw = normalizeText(qri.querySelector('.qri__keyword')?.textContent);
+        const msg = normalizeText(qri.querySelector('.qri__message')?.textContent);
+        return Boolean(
+          quickReplyKeyword &&
+          (kw === quickReplyKeyword || kw.includes(quickReplyKeyword) || msg.includes(quickReplyKeyword))
+        );
+      }) || quickItems[0];
+
+    fireMouse(matchedQuickItem, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove', 'mousedown', 'mouseup', 'click']);
+    console.log(`[OK] Đã chọn tin nhắn nhanh (${quickReplyKeyword || 'mặc định'}) cho "${name}".`);
+    await waitRange(TIMING.quickItemSelect);
+
+    const sendBtn =
+      document.querySelector('.send-msg-btn') ||
+      document.querySelector('[data-translate-title="STR_SEND"]');
+
+    if (!isButtonReady(sendBtn)) {
+      console.log(`[Lỗi] Nút Gửi tin nhắn chưa sẵn sàng cho "${name}".`);
+      return false;
+    }
+
+    fireMouse(sendBtn, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove', 'mousedown', 'mouseup', 'click']);
+    console.log(`[OK] Đã gửi tin nhắn nhanh cho "${name}".`);
+    await waitRange(TIMING.afterSend);
+    return true;
+  };
+
+  const processItemByAge = async (item, minDays, maxDays) => {
+    const name = getItemName(item);
+    if (isStrangerItem(item)) {
+      return { matched: false, sent: false };
+    }
+
+    const rawTime = getPreviewTimeText(item);
+    const ageDays = parseLastMessageAgeDays(item);
+
+    if (ageDays === null || ageDays < minDays || ageDays > maxDays) {
+      return { matched: false, sent: false };
+    }
+
+    console.log(`[Match] "${name}" có tin nhắn cuối "${rawTime}" (${ageDays} ngày, nằm trong [${minDays}..${Number.isFinite(maxDays) ? maxDays : '∞'}]) -> mở chat & gửi tin nhắn nhanh...`);
+
+    item.scrollIntoView({ block: 'nearest' });
+    const convTarget = item.querySelector('.conv-item') || item;
+    fireMouse(convTarget, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove', 'mousedown', 'mouseup', 'click']);
+    await waitRange(TIMING.chatOpen);
+
+    const sent = await sendQuickMessage(name);
+    return { matched: true, sent };
+  };
+
+  (async () => {
+    const t0 = performance.now();
+    const minDays = Number.isFinite(minDaysThreshold) && minDaysThreshold >= 0 ? minDaysThreshold : 0;
+    const maxDays = Number.isFinite(maxDaysAge) && maxDaysAge >= minDays ? maxDaysAge : Infinity;
+
+    console.log(`[AGE QUICK REPLY | ${minDays}..${Number.isFinite(maxDays) ? maxDays : '∞'} ngày | MODE=${RUN_MODE} | SPEED=${SPEED_FACTOR} | STEP=${scrollStepRatio}] Bắt đầu quét...`);
+    await clickUuTienTab();
+
+    const scrollBox = findScrollContainer();
+    if (!scrollBox) {
+      console.log('Không tìm thấy vùng cuộn của danh sách hội thoại.');
+      return;
+    }
+
+    const processedKeys = new Set();
+    let checkedCount = 0;
+    let matchedCount = 0;
+    let sentCount = 0;
+    let idleScrolls = 0;
+
+    scrollBox.scrollTop = 0;
+    await waitRange(TIMING.initialScroll);
+
+    while (checkedCount < effectiveMaxItems && matchedCount < maxProcessedTargets) {
+      const items = Array.from(document.querySelectorAll('.ReactVirtualized__Grid__innerScrollContainer .msg-item'))
+        .sort((a, b) => parseFloat(a.style.top || 0) - parseFloat(b.style.top || 0));
+
+      const nextItem = items.find(item => !isAlreadyProcessed(item, processedKeys));
+
+      if (nextItem) {
+        markItemProcessed(nextItem, processedKeys);
+        checkedCount++;
+        idleScrolls = 0;
+
+        const res = await processItemByAge(nextItem, minDays, maxDays);
+        markItemProcessed(nextItem, processedKeys);
+
+        if (res.matched) {
+          matchedCount++;
+          if (res.sent) sentCount++;
+
+          if (matchedCount < maxProcessedTargets) {
+            await waitRange(TIMING.afterItemLoop);
+
+            if (TIMING.batchEvery > 0 && sentCount > 0 && sentCount % TIMING.batchEvery === 0) {
+              console.log(`[SPEED=${SPEED_FACTOR}] Đã gửi tin nhắn nhanh cho ${sentCount} người, nghỉ giãn cách...`);
+              await waitRange(TIMING.batchPause);
+            }
+          }
+        } else if (TIMING.skip > 0 && matchedCount < maxProcessedTargets) {
+          await waitRange(TIMING.skip);
+        }
+      } else {
+        const atBottom = scrollBox.scrollTop + scrollBox.clientHeight >= scrollBox.scrollHeight - 4;
+        if (atBottom) {
+          idleScrolls++;
+          if (idleScrolls >= maxIdleScrolls) break;
+        } else {
+          const prevScrollTop = scrollBox.scrollTop;
+          const stepPx = Math.max(minScrollStepPx, Math.floor(scrollBox.clientHeight * scrollStepRatio));
+          scrollBox.scrollTop = Math.min(scrollBox.scrollTop + stepPx, scrollBox.scrollHeight);
+          if (scrollBox.scrollTop === prevScrollTop) {
+            idleScrolls++;
+          } else {
+            idleScrolls = 0;
+          }
+        }
+        await waitRange(TIMING.scrollWait);
+      }
+    }
+
+    const elapsedSec = ((performance.now() - t0) / 1000).toFixed(1);
+    console.log(`[AGE QUICK REPLY] Hoàn tất trong ${elapsedSec}s! Duyệt ${checkedCount} dòng, khớp ${matchedCount} người, gửi tin nhắn nhanh thành công ${sentCount} người.`);
+  })();
+}
