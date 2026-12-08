@@ -1,0 +1,403 @@
+{
+  // Khôi phục console.log sạch từ iframe ẩn
+  try {
+    if (!window.__cleanConsoleLog) {
+      const f = document.createElement('iframe');
+      f.style.display = 'none';
+      document.documentElement.appendChild(f);
+      window.__cleanConsoleLog = f.contentWindow.console.log.bind(f.contentWindow.console);
+    }
+    window.console.log = window.__cleanConsoleLog;
+  } catch (e) {
+    // Giữ nguyên console.log hiện tại nếu không thể tạo iframe ẩn
+  }
+
+  // === CHỈ CẦN CHỈNH DUY NHẤT 2 BIẾN NÀY CHO NHỊP CHẠY & PHẠM VI ===
+  // SPEED_FACTOR: > 1 chạy chậm lại (vd: 1.3), < 1 chạy nhanh lên (vd: 0.75), = 1 giữ nguyên chuẩn
+  const SPEED_FACTOR = 1;
+
+  // RUN_MODE: "single" = chỉ xử lý 1 user đầu tiên khớp tag rồi dừng | "full" = chạy full theo maxItemsToProcess
+  const RUN_MODE = "full";
+
+  // === CẤU HÌNH BỘ LỌC & GIỚI HẠN ===
+  const filterTagName = "Chờ kết bạn";  // Nhãn cần lọc / làm mới lời mời kết bạn
+  const applyLabelFilterBar = true;     // Thử bấm chọn tag "Chờ kết bạn" trên thanh lọc nhãn nếu có
+  const maxItemsToProcess = 1000;       // Giới hạn số dòng duyệt mỗi lượt (đặt Infinity nếu muốn chạy hết)
+  const scrollStepRatio = 0.35;         // Cuộn bước 35% khung nhìn để gối đầu, hạn chế sót dòng
+  const minScrollStepPx = 140;          // Bước cuộn tối thiểu (px)
+  const maxIdleScrolls = 4;             // Số lần kiểm tra lại ở đáy danh sách trước khi kết thúc
+
+  // === BẢNG DELAY CHUẨN (ms) — ĐƯỢC TỰ ĐỘNG NHÂN VỚI SPEED_FACTOR ===
+  const TIMING = {
+    tabSwitch: [550, 850],
+    tagFilterSelect: [450, 750],
+    chatOpen: [500, 800],
+    profileOpen: [550, 850],
+    afterUndo: [600, 950],
+    afterInlineAdd: [550, 850],
+    afterPopupAdd: [650, 1050],
+    afterItemLoop: [800, 1400],
+    skip: 50,
+    scrollWait: 450,
+    initialScroll: [400, 650],
+    batchEvery: 15,
+    batchPause: [5000, 8000]
+  };
+
+  const isSingleMode = RUN_MODE === "single" || RUN_MODE === 1;
+  const effectiveMaxItems = isSingleMode ? 1 : maxItemsToProcess;
+  const maxProcessedTargets = isSingleMode ? 1 : Infinity;
+
+  const waitRange = (range) => {
+    const [rawMin, rawMax] = Array.isArray(range) ? range : [range, range];
+    const factor = Number.isFinite(SPEED_FACTOR) && SPEED_FACTOR > 0 ? SPEED_FACTOR : 1;
+    const minMs = Math.max(15, Math.round(rawMin * factor));
+    const maxMs = Math.max(minMs, Math.round(rawMax * factor));
+    const ms = Math.floor(Math.random() * (maxMs - minMs + 1)) + minMs;
+    return new Promise(resolve => setTimeout(resolve, ms));
+  };
+
+  const fireMouse = (el, types) => {
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    types.forEach(type => {
+      el.dispatchEvent(new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        view: window,
+        clientX: rect.left + rect.width / 2,
+        clientY: rect.top + rect.height / 2
+      }));
+    });
+  };
+
+  const isElementVisible = (el) => {
+    if (!el) return false;
+    const rect = el.getBoundingClientRect();
+    const style = window.getComputedStyle(el);
+    return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+  };
+
+  const isButtonReady = (el) => {
+    if (!el || !isElementVisible(el)) return false;
+    const disabledAttr = el.getAttribute('data-disabled');
+    return !el.classList.contains('disabled') && disabledAttr !== 'true';
+  };
+
+  const normalizeText = (str) => (str || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+
+  const getItemName = (item) =>
+    normalizeText(item.querySelector('.conv-item-title__name')?.textContent) || '(Không tên)';
+
+  const isStrangerItem = (item) => {
+    const name = getItemName(item);
+    return Boolean(
+      item.querySelector('.stranger-avatar, .fa-Stranger_24_Filled') ||
+      name === 'Tin nhắn từ người lạ'
+    );
+  };
+
+  // 1) Bấm vào tab "Ưu tiên"
+  const clickUuTienTab = async () => {
+    const uuTienLabel = document.querySelector('.tab-main [data-translate-inner="STR_TAB_CONV_FOCUS"]');
+    const uuTienTab = uuTienLabel?.closest('.tab-item') || Array.from(document.querySelectorAll('.tab-main .tab-item')).find(
+      el => normalizeText(el.textContent) === 'Ưu tiên'
+    );
+    if (!uuTienTab) {
+      console.log('[Cảnh báo] Không tìm thấy tab "Ưu tiên".');
+      return false;
+    }
+    if (!uuTienTab.classList.contains('selected')) {
+      const clickTarget = uuTienLabel || uuTienTab;
+      fireMouse(clickTarget, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove', 'mousedown', 'mouseup', 'click']);
+      console.log('[OK] Đã bấm vào tab "Ưu tiên".');
+      await waitRange(TIMING.tabSwitch);
+    } else {
+      console.log('[OK] Đang ở sẵn tab "Ưu tiên".');
+    }
+    return true;
+  };
+
+  // 2) Chọn tag "Chờ kết bạn" trên thanh lọc nhãn (nếu có trên giao diện)
+  const selectFilterTag = async (tagName) => {
+    if (!applyLabelFilterBar || !tagName) return false;
+    const targetLower = normalizeText(tagName).toLowerCase();
+
+    // Kiểm tra các chip/tab lọc nhãn đang hiển thị trên thanh bộ lọc
+    const filterCandidates = Array.from(
+      document.querySelectorAll('[class*="label-filter"] *, [class*="filter-label"] *, .conv-filter *')
+    ).filter(isElementVisible);
+
+    const matchedChip = filterCandidates.find(el => {
+      if (el.closest('.msg-item')) return false;
+      const txt = normalizeText(el.textContent).toLowerCase();
+      return txt === targetLower || (txt.startsWith(targetLower) && txt.length <= targetLower.length + 6);
+    });
+
+    if (matchedChip) {
+      const clickable = matchedChip.closest('button, [role="button"], .z--btn--v2, div') || matchedChip;
+      fireMouse(clickable, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove', 'mousedown', 'mouseup', 'click']);
+      console.log(`[OK] Đã chọn tag lọc "${tagName}".`);
+      await waitRange(TIMING.tagFilterSelect);
+      return true;
+    }
+
+    return false;
+  };
+
+  // Kiểm tra hội thoại có mang tag filterTagName (vd: "Chờ kết bạn") hay không
+  const hasTargetTag = (item, tagName) => {
+    const wanted = normalizeText(tagName).toLowerCase();
+    if (!wanted) return true;
+
+    const labelEl = item.querySelector('.conv__label');
+    if (labelEl) {
+      const title = normalizeText(labelEl.getAttribute('title') || labelEl.getAttribute('aria-label') || '').toLowerCase();
+      const labelText = normalizeText(labelEl.textContent).toLowerCase();
+      const styleAttr = (labelEl.getAttribute('style') || '').toLowerCase();
+      const iconStyle = (labelEl.querySelector('i, span')?.getAttribute('style') || '').toLowerCase();
+      if (title.includes(wanted) || labelText.includes(wanted)) return true;
+      // Dự phòng nhận diện badge tag đang hiển thị trên dòng hội thoại
+      if (isElementVisible(labelEl) && (styleAttr || iconStyle)) return true;
+    }
+
+    const rowText = normalizeText(item.textContent).toLowerCase();
+    return rowText.includes(wanted);
+  };
+
+  const findScrollContainer = () => {
+    const inner = document.querySelector('.ReactVirtualized__Grid__innerScrollContainer');
+    let el = inner?.parentElement;
+    while (el) {
+      const style = window.getComputedStyle(el);
+      const canScrollY = (style.overflowY === 'auto' || style.overflowY === 'scroll') && el.scrollHeight > el.clientHeight;
+      if (canScrollY) return el;
+      el = el.parentElement;
+    }
+    return inner?.parentElement || null;
+  };
+
+  const getItemKeys = (item) => {
+    const id = item.getAttribute('anim-data-id') || item.getAttribute('data-id') || '';
+    const name = getItemName(item);
+    const top = item.style.top || '';
+    const keys = [`person:${name.toLowerCase()}`];
+    if (id) keys.push(`id:${id}`);
+    if (top) keys.push(`top:${top}`);
+    return keys;
+  };
+
+  const isAlreadyProcessed = (item, processedKeys) =>
+    getItemKeys(item).some(k => processedKeys.has(k));
+
+  const markItemProcessed = (item, processedKeys) =>
+    getItemKeys(item).forEach(k => processedKeys.add(k));
+
+  // Tìm avatar để click (3.1)
+  const findAvatarTarget = () => {
+    // Ưu tiên avatar lớn (.zavatar-l.clickable) trên header / card đang mở, sau đó tới avatar trong khung chat
+    const largeAvatars = Array.from(document.querySelectorAll('.zavatar.zavatar-l.clickable, .zavatar.zavatar-l')).filter(isElementVisible);
+    for (const av of largeAvatars) {
+      if (av.closest('.ReactVirtualized__Grid__innerScrollContainer')) continue;
+      return av.querySelector('img.a-child') || av;
+    }
+
+    const anyClickableAvatar = Array.from(document.querySelectorAll('.zavatar.clickable, .zavatar img.a-child')).filter(isElementVisible);
+    const nonListAvatar = anyClickableAvatar.reverse().find(el => !el.closest('.ReactVirtualized__Grid__innerScrollContainer'));
+    return nonListAvatar || null;
+  };
+
+  // Tìm nút "Hủy kết bạn" (STR_UNDO_REQUEST) (3.2)
+  const findUndoFriendButton = () => {
+    const labels = Array.from(document.querySelectorAll('[data-translate-inner="STR_UNDO_REQUEST"]')).reverse();
+    for (const label of labels) {
+      const btn = label.closest('.z--btn--v2, button, [role="button"]') || label.parentElement;
+      if (isButtonReady(btn)) return btn;
+    }
+    return null;
+  };
+
+  // Tìm nút "Kết bạn" cùng vị trí (STR_PROFILE_ADD_FRIEND, không phải btn_AddFrd_Add của popup) (3.3)
+  const findInlineAddFriendButton = () => {
+    const labels = Array.from(document.querySelectorAll('[data-translate-inner="STR_PROFILE_ADD_FRIEND"]')).reverse();
+    for (const label of labels) {
+      const btn = label.closest('.z--btn--v2, button, [role="button"]') || label.parentElement;
+      if (!btn || !isButtonReady(btn)) continue;
+      if (btn.matches('[data-id="btn_AddFrd_Add"]') || btn.querySelector('[data-id="btn_AddFrd_Add"]')) continue;
+      return btn;
+    }
+    return null;
+  };
+
+  // Tìm nút "Kết bạn" ở màn hình popup ([data-id="btn_AddFrd_Add"]) (3.4)
+  const findPopupAddFriendButton = () => {
+    const byId = Array.from(document.querySelectorAll('[data-id="btn_AddFrd_Add"]')).reverse().find(isButtonReady);
+    if (byId) return byId;
+
+    const labels = Array.from(document.querySelectorAll('[data-translate-inner="STR_PROFILE_ADD_FRIEND"]')).reverse();
+    for (const label of labels) {
+      const btn = label.closest('.z--btn--v2, button, [role="button"]') || label.parentElement;
+      if (isButtonReady(btn) && (btn.classList.contains('btn-primary') || btn.closest('.zmodal-box, .modal, [role="dialog"]'))) {
+        return btn;
+      }
+    }
+    return null;
+  };
+
+  // Đóng card/popup thông tin tài khoản nếu vẫn đang mở sau khi gửi kết bạn
+  const closeProfileModalIfOpen = async () => {
+    const closeIcon = Array.from(
+      document.querySelectorAll('.zmodal-box .fa-close, [class*="modal"] [class*="close"], [title="Đóng"]')
+    ).reverse().find(isElementVisible);
+    if (closeIcon) {
+      const closeBtn = closeIcon.closest('button, [role="button"], .z--btn--v2') || closeIcon;
+      fireMouse(closeBtn, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove', 'mousedown', 'mouseup', 'click']);
+      await waitRange([200, 350]);
+    }
+  };
+
+  // Xử lý 1 user: 3.1 click avatar -> 3.2 hủy kết bạn -> 3.3 bấm lại kết bạn cùng vị trí -> 3.4 bấm kết bạn ở popup
+  const reworkFriendRequestForUser = async (item) => {
+    const name = getItemName(item);
+    if (isStrangerItem(item)) {
+      return { handled: false, refreshed: false };
+    }
+    if (!hasTargetTag(item, filterTagName)) {
+      return { handled: false, refreshed: false };
+    }
+
+    item.scrollIntoView({ block: 'nearest' });
+    await waitRange(TIMING.menuStep || [260, 420]);
+
+    // Mở hội thoại trước để render avatar/thông tin của user
+    const convTarget = item.querySelector('.conv-item') || item;
+    fireMouse(convTarget, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove', 'mousedown', 'mouseup', 'click']);
+    await waitRange(TIMING.chatOpen);
+
+    // 3.1) Click vào avatar
+    const avatarTarget = findAvatarTarget();
+    if (!avatarTarget) {
+      console.log(`[Cảnh báo] Không tìm thấy avatar cho "${name}".`);
+      return { handled: true, refreshed: false };
+    }
+    fireMouse(avatarTarget, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove', 'mousedown', 'mouseup', 'click']);
+    console.log(`[OK] 3.1 Đã click avatar cho "${name}".`);
+    await waitRange(TIMING.profileOpen);
+
+    // 3.2) Bấm nút "Hủy kết bạn"
+    const undoBtn = findUndoFriendButton();
+    if (!undoBtn) {
+      console.log(`[Cảnh báo] Không thấy nút "Hủy kết bạn" cho "${name}".`);
+      await closeProfileModalIfOpen();
+      return { handled: true, refreshed: false };
+    }
+    fireMouse(undoBtn, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove', 'mousedown', 'mouseup', 'click']);
+    console.log(`[OK] 3.2 Đã bấm "Hủy kết bạn" cho "${name}".`);
+    await waitRange(TIMING.afterUndo);
+
+    // 3.3) Bấm lại nút "Kết bạn" tại cùng vị trí
+    const inlineAddBtn = findInlineAddFriendButton();
+    if (!inlineAddBtn) {
+      console.log(`[Cảnh báo] Không thấy nút "Kết bạn" cùng vị trí sau khi hủy cho "${name}".`);
+      await closeProfileModalIfOpen();
+      return { handled: true, refreshed: false };
+    }
+    fireMouse(inlineAddBtn, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove', 'mousedown', 'mouseup', 'click']);
+    console.log(`[OK] 3.3 Đã bấm lại "Kết bạn" cùng vị trí cho "${name}".`);
+    await waitRange(TIMING.afterInlineAdd);
+
+    // 3.4) Bấm nút "Kết bạn" ở màn hình popup
+    const popupAddBtn = findPopupAddFriendButton();
+    if (!popupAddBtn) {
+      console.log(`[Cảnh báo] Không thấy nút "Kết bạn" trong popup cho "${name}".`);
+      await closeProfileModalIfOpen();
+      return { handled: true, refreshed: false };
+    }
+    fireMouse(popupAddBtn, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove', 'mousedown', 'mouseup', 'click']);
+    console.log(`[OK] 3.4 Đã bấm "Kết bạn" trong popup cho "${name}".`);
+    await waitRange(TIMING.afterPopupAdd);
+
+    await closeProfileModalIfOpen();
+    return { handled: true, refreshed: true };
+  };
+
+  (async () => {
+    const t0 = performance.now();
+    console.log(`[REWORK FRIEND | MODE=${RUN_MODE} | SPEED=${SPEED_FACTOR} | TAG="${filterTagName}" | STEP=${scrollStepRatio}] Bắt đầu...`);
+
+    // 1) Bấm vào Ưu tiên
+    await clickUuTienTab();
+
+    // 2) Chọn tag "Chờ kết bạn" (nếu có thanh lọc nhãn)
+    await selectFilterTag(filterTagName);
+
+    const scrollBox = findScrollContainer();
+    if (!scrollBox) {
+      console.log('Không tìm thấy vùng cuộn của danh sách hội thoại.');
+      return;
+    }
+
+    const processedKeys = new Set();
+    let checkedCount = 0;
+    let handledTargets = 0;
+    let refreshedCount = 0;
+    let idleScrolls = 0;
+
+    scrollBox.scrollTop = 0;
+    await waitRange(TIMING.initialScroll);
+
+    // 3) Loop từng user
+    while (checkedCount < effectiveMaxItems && handledTargets < maxProcessedTargets) {
+      const items = Array.from(document.querySelectorAll('.ReactVirtualized__Grid__innerScrollContainer .msg-item'))
+        .sort((a, b) => parseFloat(a.style.top || 0) - parseFloat(b.style.top || 0));
+
+      const nextItem = items.find(item => !isAlreadyProcessed(item, processedKeys));
+
+      if (nextItem) {
+        markItemProcessed(nextItem, processedKeys);
+        checkedCount++;
+        idleScrolls = 0;
+
+        const result = await reworkFriendRequestForUser(nextItem);
+        markItemProcessed(nextItem, processedKeys);
+
+        if (result.handled) {
+          handledTargets++;
+          console.log(`[Next] Đã xử lý xong user thứ ${handledTargets}: "${getItemName(nextItem)}" -> chuyển sang user tiếp theo...`);
+        }
+        if (result.refreshed) {
+          refreshedCount++;
+          if (handledTargets < maxProcessedTargets) {
+            await waitRange(TIMING.afterItemLoop);
+
+            if (TIMING.batchEvery > 0 && refreshedCount % TIMING.batchEvery === 0) {
+              console.log(`[SPEED=${SPEED_FACTOR}] Đã làm mới kết bạn cho ${refreshedCount} user, nghỉ giãn cách...`);
+              await waitRange(TIMING.batchPause);
+            }
+          }
+        } else if (!result.handled && TIMING.skip > 0 && handledTargets < maxProcessedTargets) {
+          await waitRange(TIMING.skip);
+        }
+      } else {
+        const atBottom = scrollBox.scrollTop + scrollBox.clientHeight >= scrollBox.scrollHeight - 4;
+        if (atBottom) {
+          idleScrolls++;
+          if (idleScrolls >= maxIdleScrolls) break;
+        } else {
+          const prevScrollTop = scrollBox.scrollTop;
+          const stepPx = Math.max(minScrollStepPx, Math.floor(scrollBox.clientHeight * scrollStepRatio));
+          scrollBox.scrollTop = Math.min(scrollBox.scrollTop + stepPx, scrollBox.scrollHeight);
+          if (scrollBox.scrollTop === prevScrollTop) {
+            idleScrolls++;
+          } else {
+            idleScrolls = 0;
+          }
+        }
+        await waitRange(TIMING.scrollWait);
+      }
+    }
+
+    const elapsedSec = ((performance.now() - t0) / 1000).toFixed(1);
+    console.log(`[REWORK FRIEND | MODE=${RUN_MODE} | SPEED=${SPEED_FACTOR}] Hoàn tất trong ${elapsedSec}s! Duyệt ${checkedCount} dòng, xử lý ${handledTargets} user tag "${filterTagName}", gửi lại kết bạn thành công ${refreshedCount} user.`);
+  })();
+}
